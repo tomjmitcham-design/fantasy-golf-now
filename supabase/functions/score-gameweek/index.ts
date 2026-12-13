@@ -24,10 +24,10 @@ async function allowed(req: Request) {
 }
 
 async function sync(gw: number) {
-  const ev = must(await db.from('gameweeks').select('feed_event_id,monday').eq('gw', gw).single()) as Row
+  const ev = must(await db.from('gameweeks').select('feed_event_id,monday,cut_round').eq('gw', gw).single()) as Row
   const feed = feeds[Deno.env.get('SCORE_FEED') ?? 'espn']
   const golfers = must(await db.from('golfers').select('id,name,feed_id')) as { id: number; name: string; feed_id: string | null }[]
-  const out = await feed.fetchEvent({ gw, feedEventId: ev.feed_event_id, monday: ev.monday }, golfers)
+  const out = await feed.fetchEvent({ gw, feedEventId: ev.feed_event_id, monday: ev.monday }, golfers, ev.cut_round ?? 2)
   const manual = new Set((must(await db.from('hole_scores').select('golfer_id,round,hole').eq('gw', gw).eq('source', 'manual')) as Row[]).map((h) => `${h.golfer_id}:${h.round}:${h.hole}`))
   const rows = out.holes.filter((h) => !manual.has(`${h.golferId}:${h.round}:${h.hole}`))
     .map((h) => ({ gw, golfer_id: h.golferId, round: h.round, hole: h.hole, par: h.par, strokes: h.strokes, source: 'feed', updated_at: new Date().toISOString() }))

@@ -5,7 +5,8 @@ export interface FeedHole { golferId: number; round: number; hole: number; par: 
 export interface FeedPlayer { golferId: number; status: 'playing' | 'finished' | 'missed_cut' | 'wd' | 'dq'; position: number | null }
 export interface FeedEvent { holes: FeedHole[]; players: FeedPlayer[]; field: number[]; unmatched: string[] }
 export interface FeedAdapter {
-  fetchEvent(ev: { gw: number; feedEventId: string | null; monday: string }, golfers: { id: number; name: string; feed_id: string | null }[]): Promise<FeedEvent>
+  /** cutRound: the round after which the cut is made (2 normally; 3 at The American Express). */
+  fetchEvent(ev: { gw: number; feedEventId: string | null; monday: string }, golfers: { id: number; name: string; feed_id: string | null }[], cutRound?: number): Promise<FeedEvent>
 }
 
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '')
@@ -21,34 +22,57 @@ export function matcher(golfers: { id: number; name: string; feed_id: string | n
 const manual: FeedAdapter = { fetchEvent: async () => ({ holes: [], players: [], field: [], unmatched: [] }) }
 
 /**
- * ESPN's public scoreboard. NOT YET CHECKED against real data: the field names below follow
- * ESPN's usual layout and must be confirmed with a sample before the friends test.
+ * ESPN's public scoreboard, checked against The American Express 2026 on 13 Dec 2026.
+ * ESPN gives each hole's strokes and its score against par, but no cut or WD flag and no
+ * tied positions, so those are worked out here from how many holes each player has played.
  */
 const espn: FeedAdapter = {
-  async fetchEvent(ev, golfers) {
-    const d = ev.monday.replace(/-/g, '')
-    const url = `https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard?dates=${d}`
+  async fetchEvent(ev, golfers, cutRound = 2) {
+    const thu = new Date(ev.monday + 'T12:00:00Z')
+    thu.setUTCDate(thu.getUTCDate() + 3)
+    const url = `https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard?dates=${thu.toISOString().slice(0, 10).replace(/-/g, '')}`
     const data = await (await fetch(url)).json()
     const events = data.events ?? []
-    const e = events.find((x: any) => !ev.feedEventId || String(x.id) === ev.feedEventId) ?? events[0] // eslint-disable-line @typescript-eslint/no-explicit-any
-    if (!e) return { holes: [], players: [], field: [], unmatched: [] }
-    const match = matcher(golfers)
+    const e = events.find((x: any) => ev.feedEventId && String(x.id) === ev.feedEventId) ?? events[0] // eslint-disable-line @typescript-eslint/no-explicit-any
     const out: FeedEvent = { holes: [], players: [], field: [], unmatched: [] }
+    if (!e) return out
+    const final = !!e.competitions?.[0]?.status?.type?.completed
+    const match = matcher(golfers)
+    const rows: { id: number; holes: number; toPar: number; order: number }[] = []
     for (const c of e.competitions?.[0]?.competitors ?? []) {
       const id = match(String(c.athlete?.id ?? c.id), c.athlete?.displayName ?? '')
       if (id == null) { out.unmatched.push(c.athlete?.displayName ?? String(c.id)); continue }
       out.field.push(id)
+      let n = 0
       for (const r of c.linescores ?? []) {
         for (const h of r.linescores ?? []) {
           if (typeof h.value !== 'number') continue
-          const par = h.par ?? (h.scoreType?.displayValue === 'E' ? h.value : h.value - Number(h.scoreType?.displayValue ?? 0))
+          const rel = h.scoreType?.displayValue
+          const par = rel == null ? null : h.value - (rel === 'E' ? 0 : Number(rel))
+          if (par == null || !Number.isFinite(par)) continue
           out.holes.push({ golferId: id, round: r.period, hole: h.period, par, strokes: h.value })
+          n++
         }
       }
-      const st = String(c.status?.type?.name ?? '').toUpperCase()
-      const status = st.includes('CUT') ? 'missed_cut' : st.includes('WD') || st.includes('WITHDRAW') ? 'wd' : st.includes('DQ') ? 'dq' : e.status?.type?.completed ? 'finished' : 'playing'
-      const pos = parseInt(String(c.status?.position?.displayName ?? c.order ?? '').replace(/^T/, ''), 10)
-      out.players.push({ golferId: id, status, position: Number.isFinite(pos) ? pos : null })
+      const toPar = c.score === 'E' ? 0 : Number(c.score)
+      rows.push({ id, holes: n, toPar: Number.isFinite(toPar) ? toPar : 999, order: Number(c.order ?? 999) })
+    }
+    const cutHoles = cutRound * 18
+    const maxHoles = Math.max(0, ...rows.map((r) => r.holes))
+    const cutMade = maxHoles > cutHoles
+    const finished = rows.filter((r) => (final ? r.holes === 72 : !(cutMade && r.holes <= cutHoles)))
+    for (const r of rows) {
+      let status: FeedPlayer['status'] = 'playing'
+      if (final && r.holes === 72) status = 'finished'
+      else if (cutMade && r.holes === cutHoles) status = 'missed_cut'
+      else if (final || (cutMade && r.holes < cutHoles)) status = 'wd'
+      // Ties share the better place; a playoff decides the winner (ESPN lists them first).
+      let position: number | null = null
+      if (status === 'finished' || status === 'playing') {
+        position = 1 + finished.filter((f) => f.toPar < r.toPar).length
+        if (final && position === 1 && r.order !== 1) position = 2
+      }
+      out.players.push({ golferId: r.id, status, position })
     }
     return out
   },
