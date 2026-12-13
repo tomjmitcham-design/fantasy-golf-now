@@ -32,9 +32,13 @@ export function Status() {
   if (last && s.me.history.some((h) => h.gw === last)) {
     const all = ms.map((m) => gwPoints(m, s.clock)[last - 1] ?? 0)
     const mine = season[last - 1]
-    const avg = Math.round(all.reduce((a, b) => a + b, 0) / all.length)
-    const gwRank = 1 + all.filter((x) => x > mine).length
-    const or = overall(last).find((r) => r.managerId === 'me')!.rank
+    const sum = s.online?.summary[last - 1]
+    const avg = sum ? sum.avg ?? 0 : Math.round(all.reduce((a, b) => a + b, 0) / all.length)
+    const top = sum ? sum.top ?? 0 : Math.max(...all)
+    const count = sum ? sum.count ?? 0 : ms.length
+    const gwRank = sum ? sum.gwRank ?? 0 : 1 + all.filter((x) => x > mine).length
+    const or = sum ? sum.overallRank ?? 0 : overall(last).find((r) => r.managerId === 'me')!.rank
+    const orAt = (gw: number) => (s.online ? s.online.summary[gw - 1]?.overallRank ?? 0 : overall(gw).find((r) => r.managerId === 'me')!.rank)
     const seasons = golferSeasons(s)
     const best = [...seasons.values()].map((x) => ({ id: x.id, p: x.weeks.find((w) => w.gw === last)?.points ?? -999 })).sort((a, b) => b.p - a.p)[0]
     const caps = new Map<number, number>()
@@ -48,26 +52,26 @@ export function Status() {
         <div className="stats">
           <div className="hi"><b>{pts(mine)}</b><span>Your points</span></div>
           <div><b>{pts(avg)}</b><span>Average points</span></div>
-          <div><b>{pts(Math.max(...all))}</b><span>Highest points</span></div>
-          <div><b>{num(gwRank)}</b><span>Gameweek rank of {ms.length}</span></div>
-          <div><b>{num(or)}</b><span>Overall rank of {ms.length}</span></div>
+          <div><b>{pts(top)}</b><span>Highest points</span></div>
+          <div><b>{num(gwRank)}</b><span>Gameweek rank of {num(count)}</span></div>
+          <div><b>{num(or)}</b><span>Overall rank of {num(count)}</span></div>
           <div><b>{s.me.freeTransfers}</b><span>Free transfers for GW{s.clock.gw}</span></div>
         </div>
         <div className="grid2">
           <div className="box"><h3>Your season</h3><div className="scroll"><table className="stack"><thead><tr><th>GW</th><th className="n">Points</th><th className="n">Overall rank</th><th className="n">Transfers</th><th className="n">Hit</th><th>Chip</th></tr></thead><tbody>
             {[...s.me.history].filter((h) => h.gw <= last).reverse().map((h) => (
-              <tr key={h.gw}><td data-l="GW">{h.gw}</td><td className="n" data-l="Points"><Link className="lk" to={`/points/${h.gw}`}>{pts(season[h.gw - 1])}</Link></td><td className="n" data-l="Overall rank">{num(overall(h.gw).find((r) => r.managerId === 'me')!.rank)}</td><td className="n" data-l="Transfers">{h.transfers}</td><td className="n" data-l="Hit">{h.hits ? '−' + h.hits / 10 : 0}</td><td data-l="Chip">{CHIPS.find((c) => c.id === h.chip)?.name ?? ''}</td></tr>
+              <tr key={h.gw}><td data-l="GW">{h.gw}</td><td className="n" data-l="Points"><Link className="lk" to={`/points/${h.gw}`}>{pts(season[h.gw - 1])}</Link></td><td className="n" data-l="Overall rank">{num(orAt(h.gw))}</td><td className="n" data-l="Transfers">{h.transfers}</td><td className="n" data-l="Hit">{h.hits ? '−' + h.hits / 10 : 0}</td><td data-l="Chip">{CHIPS.find((c) => c.id === h.chip)?.name ?? ''}</td></tr>
             ))}
           </tbody></table></div><p style={{ color: 'var(--mute)', fontSize: 14 }}>Team value {money(squadValueOf(s.me))}</p></div>
           <div>
             <div className="box" style={{ marginBottom: 16 }}><h3>Gameweek {last} at a glance</h3>
               <div className="mini"><span>Player of the week</span><button className="lk" onClick={() => openGolfer(best.id)}>{golfer(best.id).name}</button><span className="v">{pts(best.p)}</span></div>
-              {topCap && <div className="mini"><span>Most captained</span><button className="lk" onClick={() => openGolfer(topCap[0])}>{golfer(topCap[0]).name}</button><span className="v">{Math.round((topCap[1] / ms.length) * 100)}%</span></div>}
-              <div className="mini"><span>Chips played</span><span className="v" style={{ fontSize: 15 }}>{chipUse}</span></div>
+              {topCap && !s.online && <div className="mini"><span>Most captained</span><button className="lk" onClick={() => openGolfer(topCap[0])}>{golfer(topCap[0]).name}</button><span className="v">{Math.round((topCap[1] / ms.length) * 100)}%</span></div>}
+              {!s.online && <div className="mini"><span>Chips played</span><span className="v" style={{ fontSize: 15 }}>{chipUse}</span></div>}
             </div>
-            <div className="box"><h3>Most selected</h3>{mostSel.map((x) => (
+            {!s.online && <div className="box"><h3>Most selected</h3>{mostSel.map((x) => (
               <div className="mini" key={x.id}><button className="lk" onClick={() => openGolfer(x.id)}>{golfer(x.id).name}</button><span className="v">{x.selectedBy.toFixed(0)}%</span></div>
-            ))}</div>
+            ))}</div>}
           </div>
         </div>
       </>

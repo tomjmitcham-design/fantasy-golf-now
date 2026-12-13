@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { setLineup, toggleChip, fieldFor, price } from '../../store/game'
+import { remote } from '../../online/remote'
+import type { Lineup } from '../../engine/types'
 import { CHIPS, chipAvailable, halfOf } from '../../engine/chips'
 import { RULES } from '../../engine/rules'
 import { tournamentForGw } from '../../data/schedule'
@@ -8,7 +10,8 @@ import { Card, Dialog, Pitch, money, useGame } from '../common'
 import { golfer } from '../../store/game'
 
 export function PickTeam() {
-  const { s, act, openGolfer } = useGame()
+  const { s, run, openGolfer } = useGame()
+  const save = (l: Lineup) => run((st) => setLineup(st, l), () => remote.saveLineup(l))
   const [sel, setSel] = useState<number | null>(null)
   const [menu, setMenu] = useState<number | null>(null)
   if (!s.me) return <p>You need a squad first. <Link to="/transfers">Pick your squad</Link>.</p>
@@ -29,7 +32,7 @@ export function PickTeam() {
     // If the captain or vice is benched, the armband passes to the golfer who replaced him.
     if (!starters.includes(captain)) captain = captain === a ? b : a
     if (!starters.includes(vice)) vice = vice === a ? b : a
-    act((st) => setLineup(st, { order, captain, vice }))
+    save({ order, captain, vice })
   }
   const click = (id: number) => {
     if (locked) return openGolfer(id)
@@ -62,7 +65,7 @@ export function PickTeam() {
           const av = chipAvailable(c.id, s.clock.gw, me.chips)
           return (
             <div key={c.id} className={`chip ${on ? 'on' : ''}`}><b>{c.name}</b><small>FPL: {c.fplName}. {c.blurb}</small>
-              <button className="btn alt" disabled={locked || (!on && !av.ok)} title={av.reason} onClick={() => act((st) => toggleChip(st, c.id), on ? `${c.name} cancelled` : `${c.name} will be played this gameweek`)}>{on ? 'Cancel' : av.ok ? 'Play' : 'Used'}</button>
+              <button className="btn alt" disabled={locked || (!on && !av.ok)} title={av.reason} onClick={() => run((st) => toggleChip(st, c.id), () => (on ? remote.cancelChip() : remote.playChip(c.id)), on ? `${c.name} cancelled` : `${c.name} will be played this gameweek`)}>{on ? 'Cancel' : av.ok ? 'Play' : 'Used'}</button>
             </div>
           )
         })}
@@ -72,8 +75,8 @@ export function PickTeam() {
       {menu != null && (
         <Dialog title={golfer(menu).name} onClose={() => setMenu(null)}>
           <div className="opts">
-            {xi.includes(menu) && L.captain !== menu && <button className="btn" onClick={() => { act((st) => setLineup(st, { ...L, captain: menu, vice: L.vice === menu ? L.captain : L.vice })); setMenu(null) }}>Make captain</button>}
-            {xi.includes(menu) && L.vice !== menu && <button className="btn" onClick={() => { act((st) => setLineup(st, { ...L, vice: menu, captain: L.captain === menu ? L.vice : L.captain })); setMenu(null) }}>Make vice-captain</button>}
+            {xi.includes(menu) && L.captain !== menu && <button className="btn" onClick={() => { save({ ...L, captain: menu, vice: L.vice === menu ? L.captain : L.vice }); setMenu(null) }}>Make captain</button>}
+            {xi.includes(menu) && L.vice !== menu && <button className="btn" onClick={() => { save({ ...L, vice: menu, captain: L.captain === menu ? L.vice : L.captain }); setMenu(null) }}>Make vice-captain</button>}
             <button className="btn alt" onClick={() => { setSel(menu); setMenu(null) }}>Substitute</button>
             <button className="btn alt" onClick={() => { const id = menu; setMenu(null); openGolfer(id) }}>View information</button>
           </div>

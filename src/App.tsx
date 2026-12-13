@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { ONLINE, sb } from './online/client'
+import { loadOnline } from './online/remote'
+import { SignIn } from './ui/SignIn'
+import { Legal } from './ui/pages/Legal'
 import { HashRouter, NavLink, Route, Routes } from 'react-router-dom'
 import { BRAND } from './brand'
 import { advancePlay, fastForward, finishGameweek, initialState, load, passDeadline, save, type GameState } from './store/game'
@@ -33,27 +38,58 @@ function DemoControls({ s, act }: { s: GameState; act: (f: (s: GameState) => Gam
 }
 
 export default function App() {
-  const [s, setS] = useState<GameState>(load)
+  const [s, setS] = useState<GameState>(() => (ONLINE ? initialState() : load()))
+  const [session, setSession] = useState<Session | null>(null)
+  const [ready, setReady] = useState(!ONLINE)
+  const reload = useCallback(async (sess: Session | null) => {
+    if (!sess) { setReady(true); return }
+    try { setS(await loadOnline(sess.user.email ?? '')) } catch (e) { setMsg('Could not load your team: ' + (e as Error).message) }
+    setReady(true)
+  }, [])
+  useEffect(() => {
+    if (!ONLINE) return
+    sb.auth.getSession().then(({ data }) => { setSession(data.session); reload(data.session) })
+    const { data } = sb.auth.onAuthStateChange((_e, sess) => { setSession(sess); if (sess) reload(sess) })
+    return () => data.subscription.unsubscribe()
+  }, [reload])
   const [msg, setMsg] = useState<string | null>(null)
   const [gid, setGid] = useState<number | null>(null)
-  useEffect(() => save(s), [s])
+  useEffect(() => { if (!ONLINE) save(s) }, [s])
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 3200); return () => clearTimeout(t) } }, [msg])
   const act = useCallback((f: (s: GameState) => GameState, ok?: string) => {
     try { setS(f(s)); if (ok) setMsg(ok); return true } catch (e) { setMsg((e as Error).message); return false }
   }, [s])
+  const run = useCallback(async (local: ((s: GameState) => GameState) | null, server: () => PromiseLike<unknown>, ok?: string) => {
+    if (!ONLINE) return local ? act(local, ok) : false
+    try {
+      if (local) setS(local(s)) // show the change at once
+      await server()
+      if (ok) setMsg(ok)
+      return true
+    } catch (e) {
+      setMsg((e as Error).message)
+      return false
+    } finally {
+      await reload(session)
+    }
+  }, [s, act, reload, session])
+  const signedOut = ONLINE && ready && !session
   return (
-    <GameCtx.Provider value={{ s, act, toast: setMsg, openGolfer: setGid }}>
+    <GameCtx.Provider value={{ s, act, run, toast: setMsg, openGolfer: setGid }}>
       <HashRouter>
-        <div className="banner">Test version: scores are made up. Nothing here is real yet.</div>
+        {!ONLINE && <div className="banner">Test version: scores are made up. Nothing here is real yet.</div>}
         <header>
           <div className="top">
             <a className="logo" href="#/" aria-label={`${BRAND.name} home`}><svg viewBox="0 0 30 34" aria-hidden="true"><line x1="6" y1="2" x2="6" y2="32" stroke="#fff" strokeWidth="2.5" /><path d="M7 3 L28 9 L7 15Z" fill="#e3342a" /><ellipse cx="6" cy="32" rx="5" ry="1.6" fill="#c8f169" /></svg>{BRAND.name}</a>
-            {s.me && <div className="me"><b>{s.me.team}</b>{s.me.name}</div>}
+            {s.me && <div className="me"><b>{s.me.team}</b>{s.me.name}{session && <> · <button className="lk" style={{ color: '#cfe5d8' }} onClick={() => sb.auth.signOut().then(() => setS(initialState()))}>Sign out</button></>}</div>}
+            {!s.me && session && <div className="me"><button className="lk" style={{ color: '#cfe5d8' }} onClick={() => sb.auth.signOut().then(() => setS(initialState()))}>Sign out</button></div>}
           </div>
           <nav aria-label="Main">{NAV.map(([to, l]) => <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'active' : '')} aria-current={undefined}>{({ isActive }) => <span aria-current={isActive ? 'page' : undefined} style={{ display: 'contents' }}>{l}</span>}</NavLink>)}</nav>
         </header>
         <main>
-          <Routes>
+          {!ready ? <p>Loading…</p> : signedOut ? (
+            <Routes><Route path="/privacy" element={<Legal which="privacy" />} /><Route path="/terms" element={<Legal which="terms" />} /><Route path="*" element={<SignIn />} /></Routes>
+          ) : <Routes>
             <Route path="/" element={<Status />} />
             <Route path="/pick-team" element={<PickTeam />} />
             <Route path="/transfers" element={<Transfers />} />
@@ -64,10 +100,12 @@ export default function App() {
             <Route path="/statistics" element={<Statistics />} />
             <Route path="/dream-team" element={<DreamTeam />} />
             <Route path="/help" element={<Help />} />
-          </Routes>
-          <DemoControls s={s} act={act} />
+            <Route path="/privacy" element={<Legal which="privacy" />} />
+            <Route path="/terms" element={<Legal which="terms" />} />
+          </Routes>}
+          {!ONLINE && <DemoControls s={s} act={act} />}
         </main>
-        <footer><div>{BRAND.name} · an independent fantasy golf game · not affiliated with the PGA TOUR, the Premier League or Fantasy Premier League.</div></footer>
+        <footer><div>{BRAND.name} · an independent fantasy golf game · not affiliated with the PGA TOUR, the Premier League or Fantasy Premier League. · <a href="#/terms">Terms</a> · <a href="#/privacy">Privacy</a></div></footer>
         {gid != null && <GolferDialog id={gid} onClose={() => setGid(null)} />}
         {msg && <div className="toast" role="status">{msg}</div>}
       </HashRouter>

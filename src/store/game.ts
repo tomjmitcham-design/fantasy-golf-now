@@ -11,9 +11,10 @@ import { newSquad, nextFreeTransfers, quoteTransfers, squadValue, type Squad, ty
 import type { ChipName, Lineup, PlayerEventResult } from '../engine/types'
 import { mockField, mockSnapshot, rng } from '../feed/mockFeed'
 import type { EventSnapshot } from '../feed/feed'
+import { source } from './source'
 
 export const golfer = (id: number) => GOLFERS[id - 1]
-export const price = (id: number) => Math.round(golfer(id).price * 10)
+export const price = (id: number) => source()?.price(id) ?? Math.round(golfer(id).price * 10)
 
 export interface GwEntry {
   gw: number
@@ -44,6 +45,9 @@ export interface Manager {
   chips: { chip: ChipName; gw: number }[]
   history: GwEntry[]
   transferLog: TransferLog[]
+  /** Online mode: points per gameweek as stored by the scoring job (other managers). */
+  remotePoints?: number[]
+  remoteTransfers?: number
 }
 
 export type Phase = 'pre_deadline' | 'live' | 'season_over'
@@ -69,12 +73,21 @@ export interface GameState {
   clock: Clock
   me: Manager | null
   leagues: League[]
+  /** Set when playing online (Supabase). */
+  online?: {
+    email: string
+    others: Manager[]
+    /** Per gameweek (index 0 = GW1): average, highest, number of managers, my GW rank, my overall rank. */
+    summary: { avg: number | null; top: number | null; count: number | null; gwRank: number | null; overallRank: number | null }[]
+  }
 }
 
 // ---------------------------------------------------------------- feed + points
 
 const snapCache = new Map<string, EventSnapshot>()
 export function snapshot(gw: number, clock: Clock): EventSnapshot {
+  const online = source()?.snapshot(gw)
+  if (online) return online
   const state = gw < clock.gw || clock.phase === 'season_over' ? 'final' : gw === clock.gw && clock.phase === 'live' ? 'live' : 'upcoming'
   const key = `${gw}:${state}:${clock.thru.round}:${clock.thru.hole}`
   let s = snapCache.get(key)
@@ -99,7 +112,7 @@ export function golferWeeks(s: EventSnapshot) {
   return m
 }
 
-export const fieldFor = (gw: number) => new Set(mockField(tournamentForGw(gw)))
+export const fieldFor = (gw: number) => source()?.field(gw) ?? new Set(mockField(tournamentForGw(gw)))
 
 export function entryScore(e: GwEntry, clock: Clock): TeamWeekResult {
   return scoreTeamWeek(e.lineup, golferWeeks(snapshot(e.gw, clock)), e.chip, e.hits)
@@ -315,12 +328,14 @@ export function fastForward(s: GameState, gw: number): GameState {
 // ---------------------------------------------------------------- read models
 
 export function managers(s: GameState): Manager[] {
+  if (s.online) return [...(s.me ? [s.me] : []), ...s.online.others]
   const upTo = s.clock.phase === 'pre_deadline' ? s.clock.gw : s.clock.gw + 1
   return [...(s.me ? [s.me] : []), ...bots(upTo)]
 }
 
 /** Net points per gameweek for a manager (tenths). Index 0 = GW1. */
 export function gwPoints(m: Manager, clock: Clock): number[] {
+  if (m.remotePoints) return m.remotePoints
   return m.history.map((e) => entryScore(e, clock).total)
 }
 

@@ -14,6 +14,8 @@ export const fmtDate = (iso: string | Date) => new Date(iso).toLocaleDateString(
 export interface Ctx {
   s: GameState
   act: (f: (s: GameState) => GameState, okMsg?: string) => boolean
+  /** Test mode applies `local`; online mode applies it straight away for speed, then calls the server and reloads. */
+  run: (local: ((s: GameState) => GameState) | null, server: () => PromiseLike<unknown>, okMsg?: string) => Promise<boolean>
   toast: (m: string) => void
   openGolfer: (id: number) => void
 }

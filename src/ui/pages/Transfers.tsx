@@ -6,6 +6,7 @@ import { sellingPrice } from '../../engine/transfers'
 import { RULES } from '../../engine/rules'
 import { CHIPS, chipAvailable } from '../../engine/chips'
 import { rng } from '../../feed/mockFeed'
+import { remote } from '../../online/remote'
 import { Card, Pitch, money, pts, useGame } from '../common'
 import { tournamentForGw } from '../../data/schedule'
 
@@ -50,7 +51,7 @@ function GolferList({ exclude, onAdd, maxPrice }: { exclude: Set<number>; onAdd:
 }
 
 function SquadBuilder() {
-  const { act } = useGame()
+  const { run } = useGame()
   const [ids, setIds] = useState<number[]>([])
   const [team, setTeam] = useState('')
   const [name, setName] = useState('')
@@ -80,7 +81,7 @@ function SquadBuilder() {
           <p style={{ color: 'var(--mute)', fontSize: 14 }}>Tap a golfer to remove him.</p>
           <div className="row" style={{ marginBottom: 12 }}><button className="btn alt" onClick={auto}>Auto-pick the rest</button><button className="btn alt" onClick={() => setIds([])}>Reset</button></div>
           <div className="filters"><label>Your name<input value={name} onChange={(e) => setName(e.target.value)} /></label><label>Team name<input value={team} maxLength={30} onChange={(e) => setTeam(e.target.value)} /></label></div>
-          <button className="btn red" disabled={!ok} onClick={() => act((st) => createTeam(st, name.trim(), team.trim(), ids), 'Squad saved. Good luck!')}>Save squad</button>
+          <button className="btn red" disabled={!ok} onClick={() => run((st) => createTeam(st, name.trim(), team.trim(), ids), () => remote.createTeam(name.trim(), team.trim(), ids), 'Squad saved. Good luck!')}>Save squad</button>
         </div>
         <GolferList exclude={new Set(ids)} onAdd={(id) => ids.length < RULES.squadSize && setIds([...ids, id])} />
       </div>
@@ -89,7 +90,7 @@ function SquadBuilder() {
 }
 
 export function Transfers() {
-  const { s, act } = useGame()
+  const { s, run } = useGame()
   const [out, setOut] = useState<number[]>([])
   const [inn, setIn] = useState<number[]>([])
   if (!s.me) return <SquadBuilder />
@@ -98,12 +99,12 @@ export function Transfers() {
   const unlimited = unlimitedTransfers(s)
   const plan = { out: out.slice(0, inn.length), in: inn }
   const q = transfersQuote(s, plan)
-  const sell = (id: number) => sellingPrice(me.squad.players.find((p) => p.golferId === id)!.bought, price(id))
+  const sell = (id: number) => { const p = me.squad.players.find((x) => x.golferId === id); return p ? sellingPrice(p.bought, price(id)) : price(id) }
   const bank = me.squad.bank + out.reduce((a, id) => a + sell(id), 0) - inn.reduce((a, id) => a + price(id), 0)
   const owned = me.squad.players.map((p) => p.golferId)
   const shown = owned.map((id) => (out.includes(id) && out.indexOf(id) < inn.length ? inn[out.indexOf(id)] : id))
   const free = Math.max(0, me.freeTransfers - me.pending.transfers)
-  const confirm = () => { if (act((st) => makeTransfers(st, plan), `${plan.in.length} transfer${plan.in.length === 1 ? '' : 's'} made`)) { setOut([]); setIn([]) } }
+  const confirm = async () => { const o = out, i = inn; setOut([]); setIn([]); if (!(await run((st) => makeTransfers(st, plan), () => remote.transfers(plan.out, plan.in), `${plan.in.length} transfer${plan.in.length === 1 ? '' : 's'} made`))) { setOut(o); setIn(i) } }
   const nextOut = out.length > inn.length ? out[inn.length] : null
   return (
     <>
@@ -136,7 +137,7 @@ export function Transfers() {
               const on = me.pending.chip === c.id
               const av = chipAvailable(c.id, s.clock.gw, me.chips)
               return <div key={c.id} className={`chip ${on ? 'on' : ''}`}><b>{c.name}</b><small>FPL: {c.fplName}. {c.blurb}</small>
-                <button className="btn alt" disabled={locked || (!on && !av.ok)} title={av.reason} onClick={() => act((st) => toggleChip(st, c.id), on ? `${c.name} cancelled` : `${c.name} active: transfers are free this week`)}>{on ? 'Cancel' : av.ok ? 'Play' : s.clock.gw === 1 ? 'Not needed' : 'Used'}</button></div>
+                <button className="btn alt" disabled={locked || (!on && !av.ok)} title={av.reason} onClick={() => run((st) => toggleChip(st, c.id), () => (on ? remote.cancelChip() : remote.playChip(c.id)), on ? `${c.name} cancelled` : `${c.name} active: transfers are free this week`)}>{on ? 'Cancel' : av.ok ? 'Play' : s.clock.gw === 1 ? 'Not needed' : 'Used'}</button></div>
             })}
           </div>
         </div>
