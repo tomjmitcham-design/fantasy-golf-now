@@ -9,7 +9,12 @@ export interface FeedAdapter {
   fetchEvent(ev: { gw: number; feedEventId: string | null; monday: string }, golfers: { id: number; name: string; feed_id: string | null }[], cutRound?: number): Promise<FeedEvent>
 }
 
-const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '')
+// Feed spellings that differ from our golfer list (normalised form -> ours).
+const ALIASES: Record<string, string> = { danielbrown: 'danbrown' }
+const norm = (s: string) => {
+  const n = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '')
+  return ALIASES[n] ?? n
+}
 
 /** Matches the supplier's players to ours: by stored feed id first, then by name. */
 export function matcher(golfers: { id: number; name: string; feed_id: string | null }[]) {
@@ -45,14 +50,20 @@ const espn: FeedAdapter = {
       out.field.push(id)
       let n = 0
       for (const r of c.linescores ?? []) {
-        for (const h of r.linescores ?? []) {
-          if (typeof h.value !== 'number') continue
-          const rel = h.scoreType?.displayValue
-          const par = rel == null ? null : h.value - (rel === 'E' ? 0 : Number(rel))
-          if (par == null || !Number.isFinite(par)) continue
+        // ESPN marks triple bogey or worse as "OTHER" with no par, so that hole's par comes
+        // from the round: round par (strokes minus score to par) less the other holes' pars.
+        const hs = (r.linescores ?? []).filter((h: any) => typeof h.value === 'number') // eslint-disable-line @typescript-eslint/no-explicit-any
+        const parOf = (h: any) => { const rel = h.scoreType?.displayValue; const p = rel === 'E' ? h.value : h.value - Number(rel); return Number.isFinite(p) && p >= 3 && p <= 5 ? p : null } // eslint-disable-line @typescript-eslint/no-explicit-any
+        const known = hs.map(parOf)
+        const unknown = known.filter((p: number | null) => p == null).length
+        const relRound = r.displayValue === 'E' ? 0 : Number(r.displayValue)
+        const roundPar = hs.length === 18 && Number.isFinite(relRound) ? r.value - relRound : null
+        hs.forEach((h: any, i: number) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+          let par = known[i]
+          if (par == null) par = unknown === 1 && roundPar != null ? roundPar - known.reduce((a: number, p: number | null) => a + (p ?? 0), 0) : h.value - 3
           out.holes.push({ golferId: id, round: r.period, hole: h.period, par, strokes: h.value })
           n++
-        }
+        })
       }
       const toPar = c.score === 'E' ? 0 : Number(c.score)
       rows.push({ id, holes: n, toPar: Number.isFinite(toPar) ? toPar : 999, order: Number(c.order ?? 999) })
