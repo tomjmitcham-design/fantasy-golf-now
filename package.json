@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sync-engine": "for f in types rules scoring team; do sed \"s#from '\\./\\([a-z]*\\)'#from './\\1.ts'#g\" src/engine/$f.ts > supabase/functions/_shared/engine/$f.ts; done"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
