@@ -1,4 +1,5 @@
-// Weekly scoring job. Called by a schedule (with the service key) or by an admin from the site.
+// Weekly scoring job. Called every 10 minutes by pg_cron (migration 0008), or by an admin from the site.
+// Deployed with verify_jwt off: allowed() below does the checking.
 //   { action: 'lock', gw }      deadline passed: carry lineups forward, mark the week live
 //   { action: 'sync', gw }      pull scores from the feed into hole_scores (manual fixes are kept)
 //   { action: 'score', gw }     work out golfer and team points, ranks and the week's averages
@@ -13,12 +14,19 @@ import { feeds } from './feeds.ts'
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 // The admin screen calls this from the browser, so answer the browser's CORS check.
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, x-client-info, apikey, content-type' }
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret' }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'content-type': 'application/json' } })
 const must = <T,>(r: { data: T; error: { message: string } | null }) => { if (r.error) throw new Error(r.error.message); return r.data }
 
 async function allowed(req: Request) {
+  // The schedule (pg_cron) sends a secret kept in private_settings, which only the service role can read.
+  const cron = req.headers.get('x-cron-secret')
+  if (cron) {
+    const r = await db.from('private_settings').select('value').eq('key', 'cron_secret').maybeSingle()
+    return !!r.data?.value && r.data.value === cron
+  }
   const token = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
+  if (!token) return false
   if (token === Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return true
   const user = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: `Bearer ${token}` } } })
   const r = await user.rpc('is_admin')
