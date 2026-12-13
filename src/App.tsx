@@ -16,6 +16,7 @@ import { Transfers } from './ui/pages/Transfers'
 import { Points } from './ui/pages/Points'
 import { Leagues } from './ui/pages/Leagues'
 import { DreamTeam, Help, Schedule, Statistics } from './ui/pages/Other'
+import { Admin } from './ui/pages/Admin'
 
 const NAV: [string, string][] = [['/', 'Status'], ['/pick-team', 'Pick Team'], ['/transfers', 'Transfers'], ['/points', 'Points'], ['/leagues', 'Leagues'], ['/schedule', 'Schedule'], ['/statistics', 'Statistics'], ['/dream-team', 'Dream Team'], ['/help', 'Help']]
 
@@ -53,6 +54,8 @@ export default function App() {
     return () => data.subscription.unsubscribe()
   }, [reload])
   const [msg, setMsg] = useState<string | null>(null)
+  const [admin, setAdmin] = useState(false)
+  useEffect(() => { if (ONLINE && session) sb.rpc('is_admin').then((r) => setAdmin(r.data === true)); else setAdmin(false) }, [session])
   const [gid, setGid] = useState<number | null>(null)
   useEffect(() => { if (!ONLINE) save(s) }, [s])
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 3200); return () => clearTimeout(t) } }, [msg])
@@ -84,7 +87,7 @@ export default function App() {
             {s.me && <div className="me"><b>{s.me.team}</b>{s.me.name}{session && <> · <button className="lk" style={{ color: '#cfe5d8' }} onClick={() => sb.auth.signOut().then(() => setS(initialState()))}>Sign out</button></>}</div>}
             {!s.me && session && <div className="me"><button className="lk" style={{ color: '#cfe5d8' }} onClick={() => sb.auth.signOut().then(() => setS(initialState()))}>Sign out</button></div>}
           </div>
-          <nav aria-label="Main">{NAV.map(([to, l]) => <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'active' : '')} aria-current={undefined}>{({ isActive }) => <span aria-current={isActive ? 'page' : undefined} style={{ display: 'contents' }}>{l}</span>}</NavLink>)}</nav>
+          <nav aria-label="Main">{[...NAV, ...(admin ? [['/admin', 'Admin'] as [string, string]] : [])].map(([to, l]) => <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'active' : '')} aria-current={undefined}>{({ isActive }) => <span aria-current={isActive ? 'page' : undefined} style={{ display: 'contents' }}>{l}</span>}</NavLink>)}</nav>
         </header>
         <main>
           {!ready ? <p>Loading…</p> : signedOut ? (
@@ -100,6 +103,7 @@ export default function App() {
             <Route path="/statistics" element={<Statistics />} />
             <Route path="/dream-team" element={<DreamTeam />} />
             <Route path="/help" element={<Help />} />
+            {ONLINE && <Route path="/admin" element={<Admin />} />}
             <Route path="/privacy" element={<Legal which="privacy" />} />
             <Route path="/terms" element={<Legal which="terms" />} />
           </Routes>}
